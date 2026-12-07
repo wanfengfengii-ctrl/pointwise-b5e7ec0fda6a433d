@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "kind": "api",
+  "setup": [],
+  "start": ["python3", "-B", "phase_scenario.py", "serve", "${POINTWISE_HOST}", "${POINTWISE_PORT}"],
+  "readiness_path": "/pieces?course_id=__readiness__",
+  "verify": ["python3", "-B", "check_project.py"],
+  "demo": ["python3", "-B", "phase_scenario.py", "baseline"]
+}
