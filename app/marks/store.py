@@ -14,6 +14,8 @@ class ActualMark:
     canonical_cell: Cell
     actual_sequence: int
     receipt: dict
+    model_frame_id: str | None = None
+    model_request_id: str | None = None
 
 
 def initialize_mark_store(db: sqlite3.Connection) -> None:
@@ -42,6 +44,8 @@ def _actual_mark(row: sqlite3.Row) -> ActualMark:
         Cell.from_pair(json.loads(row['canonical_cell'])),
         row['actual_sequence'],
         json.loads(row['receipt_json']),
+        row['model_frame_id'],
+        row['model_request_id'],
     )
 
 
@@ -62,8 +66,9 @@ def list_committed_marks(db: sqlite3.Connection, frame_id: str) -> tuple[ActualM
 def insert_mark(db: sqlite3.Connection, mark: ActualMark) -> None:
     db.execute(
         '''INSERT INTO marks
-           (frame_id, request_id, desk_id, desk_cell, canonical_cell, actual_sequence, receipt_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?)''',
+           (frame_id, request_id, desk_id, desk_cell, canonical_cell, actual_sequence,
+            receipt_json, model_frame_id, model_request_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
         (
             mark.frame_id,
             mark.request_id,
@@ -72,5 +77,7 @@ def insert_mark(db: sqlite3.Connection, mark: ActualMark) -> None:
             json.dumps(mark.canonical_cell.pair()),
             mark.actual_sequence,
             json.dumps(mark.receipt),
+            mark.model_frame_id,
+            mark.model_request_id,
         ),
     )

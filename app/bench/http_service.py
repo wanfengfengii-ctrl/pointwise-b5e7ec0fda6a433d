@@ -15,6 +15,19 @@ from app.marks.admission import OutsidePattern, WrongDesk, require_own_desk
 from app.marks.receipts import ReceiptConflict, ReceiptNotFound, get_original_receipt
 from app.marks.recording import OccupiedHole, record_mark
 from app.marks.store import initialize_mark_store
+from app.phase.errors import (
+    ModelEvidenceConflict,
+    PhaseBindingConflict,
+    PhaseEvidenceUnavailable,
+    PhasePairConflict,
+    PhasePairNotFound,
+    PhaseSampleNotFound,
+)
+from app.phase.evidence import issue_phase_evidence
+from app.phase.pairs import register_phase_pair
+from app.phase.samples import PhaseFieldInvalid, get_phase_sample, post_phase_sample, require_cut
+from app.phase.store import initialize_phase_store
+from app.phase.tokens import TokenInvalid
 from app.review.queries import get_piece_review, review_response
 from app.review.store import initialize_review_store
 from app.templates.drafts import InvalidDraft
@@ -44,6 +57,14 @@ ERRORS = {
     WrongDesk: (409, 'wrong_desk'),
     ReceiptConflict: (409, 'receipt_conflict'),
     OccupiedHole: (409, 'occupied_hole'),
+    PhasePairConflict: (409, 'phase_pair_conflict'),
+    PhaseBindingConflict: (409, 'phase_binding_conflict'),
+    ModelEvidenceConflict: (409, 'model_evidence_conflict'),
+    TokenInvalid: (409, 'phase_token_invalid'),
+    PhaseFieldInvalid: (422, 'invalid_request'),
+    PhasePairNotFound: (404, 'phase_pair_not_found'),
+    PhaseSampleNotFound: (404, 'phase_sample_not_found'),
+    PhaseEvidenceUnavailable: (404, 'phase_evidence_unavailable'),
 }
 
 
@@ -64,6 +85,7 @@ def initialize_desk_database(database: str) -> None:
         initialize_template_store(db)
         initialize_bench_store(db)
         initialize_mark_store(db)
+        initialize_phase_store(db)
         initialize_finish_store(db)
         initialize_review_store(db)
 
@@ -155,6 +177,20 @@ class DeskRequestHandler(BaseHTTPRequestHandler):
             )
             return 201, claim.response()
 
+        if method == 'POST' and path == ('phase-pairs',):
+            return self._phase_pair(db)
+
+        if method == 'POST' and path == ('phase-samples',):
+            return self._phase_sample(db)
+
+        if method == 'GET' and len(path) == 4 and path[0] == 'frames' and path[2] == 'phase-evidence':
+            evidence = issue_phase_evidence(db, path[1], path[3])
+            return 200, {'evidence': evidence}
+
+        if method == 'GET' and len(path) == 2 and path[0] == 'phase-samples':
+            status, body = get_phase_sample(db, path[1])
+            return status, body
+
         if len(path) == 3 and path[0] == 'frames' and method == 'POST':
             if path[2] == 'marks':
                 return self._mark(db, path[1])
@@ -183,10 +219,40 @@ class DeskRequestHandler(BaseHTTPRequestHandler):
         desk_id = _text(fields['desk_id'], 'desk_id')
         if self.server.before_mark is not None:
             self.server.before_mark(frame_id, request_id)
-        receipt = record_mark(db, frame_id, request_id, desk_id, fields['desk_cell'])
+        receipt = record_mark(
+            db, frame_id, request_id, desk_id, fields['desk_cell'],
+            fields.get('model_evidence'),
+        )
         if self.server.after_mark is not None and self.server.after_mark(frame_id, request_id):
             return None
         return 200, receipt
+
+    def _phase_pair(self, db: sqlite3.Connection) -> tuple[int, dict]:
+        fields = self._payload('pair_id', 'course_id', 'front_frame_id', 'back_frame_id')
+        confirmation = register_phase_pair(
+            db,
+            self.server.desk_id,
+            _text(fields['pair_id'], 'pair_id'),
+            _text(fields['course_id'], 'course_id'),
+            _text(fields['front_frame_id'], 'front_frame_id'),
+            _text(fields['back_frame_id'], 'back_frame_id'),
+        )
+        return 200, {'confirmation': confirmation}
+
+    def _phase_sample(self, db: sqlite3.Connection) -> tuple[int, dict]:
+        fields = self._payload(
+            'pair_id', 'sample_id', 'requested_cut', 'back_confirmation'
+        )
+        requested_cut = require_cut(fields['requested_cut'])
+        status, body = post_phase_sample(
+            db,
+            _text(fields['pair_id'], 'pair_id'),
+            _text(fields['sample_id'], 'sample_id'),
+            requested_cut,
+            fields['back_confirmation'],
+            fields.get('back_evidence'),
+        )
+        return status, body
 
 
 def serve_desk(
